@@ -1,0 +1,96 @@
+@page "/settings"
+@using DoliTime.Client.Models
+@using DoliTime.Client.Services
+@inject ConfigService ConfigService
+@inject DolibarrApiService ApiService
+@inject ISnackbar Snackbar
+
+<MudText Typo="Typo.h5" Class="mb-4">Configuration Dolibarr</MudText>
+
+<MudCard>
+    <MudCardContent>
+        <MudTextField @bind-Value="_config.BaseUrl"
+                      Label="URL de l'instance Dolibarr"
+                      Placeholder="https://mon-dolibarr.example.com"
+                      HelperText="Sans slash final"
+                      Variant="Variant.Outlined"
+                      Class="mb-4" />
+
+        <MudTextField @bind-Value="_config.ApiKey"
+                      Label="Cle API (DOLAPIKEY)"
+                      InputType="InputType.Password"
+                      Variant="Variant.Outlined"
+                      Class="mb-4" />
+
+        <MudAlert Severity="Severity.Info" Class="mb-4">
+            CORS doit etre active sur votre instance Dolibarr.
+            Ajoutez les headers <code>Access-Control-Allow-Origin</code> dans la configuration de votre serveur web (Apache/Nginx).
+        </MudAlert>
+    </MudCardContent>
+
+    <MudCardActions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync"
+                   Disabled="_saving">
+            @if (_saving) { <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" /> }
+            Sauvegarder
+        </MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Secondary" OnClick="TestAsync"
+                   Disabled="_testing" Class="ml-2">
+            @if (_testing) { <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" /> }
+            Tester la connexion
+        </MudButton>
+    </MudCardActions>
+</MudCard>
+
+@code {
+    private DolibarrConfig _config = new();
+    private bool _saving;
+    private bool _testing;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _config = await ConfigService.GetConfigAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            _config.BaseUrl = _config.BaseUrl.TrimEnd('/');
+            await ConfigService.SaveConfigAsync(_config);
+            Snackbar.Add("Configuration sauvegardee", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erreur: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _testing = true;
+        try
+        {
+            await ConfigService.SaveConfigAsync(_config);
+            ConfigService.ClearCache();
+            var success = await ApiService.TestConnectionAsync();
+            if (success)
+                Snackbar.Add("Connexion reussie!", Severity.Success);
+            else
+                Snackbar.Add("Echec de la connexion. Verifiez l'URL et la cle API.", Severity.Error);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erreur: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+}
