@@ -1,0 +1,166 @@
+@page "/"
+@using DoliTime.Client.Models
+@using DoliTime.Client.Services
+@inject ConfigService ConfigService
+@inject DolibarrApiService ApiService
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+@if (!_configured)
+{
+    <MudAlert Severity="Severity.Warning">
+        Veuillez d'abord configurer votre connexion Dolibarr.
+        <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="@(() => Navigation.NavigateTo("/settings"))">
+            Configurer
+        </MudButton>
+    </MudAlert>
+}
+else if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudText Typo="Typo.h5" Class="mb-4">Saisie du temps</MudText>
+
+    <MudGrid>
+        <MudItem xs="12" sm="6">
+            <MudSelect T="DolibarrProject" Label="Projet" @bind-Value="_selectedProject"
+                       Variant="Variant.Outlined" ToStringFunc="@(p => p?.Title ?? "")"
+                       ValueChanged="OnProjectChanged">
+                @foreach (var project in _projects)
+                {
+                    <MudSelectItem Value="@project">@project.Ref - @project.Title</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+
+        <MudItem xs="12" sm="6">
+            <MudSelect T="DolibarrTask" Label="Tache" @bind-Value="_selectedTask"
+                       Variant="Variant.Outlined" ToStringFunc="@(t => t?.Label ?? "")"
+                       Disabled="@(_selectedProject == null)">
+                @foreach (var task in _tasks)
+                {
+                    <MudSelectItem Value="@task">@task.Ref - @task.Label</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+
+        <MudItem xs="12" sm="4">
+            <MudDatePicker Label="Date" @bind-Date="_date" Variant="Variant.Outlined"
+                           DateFormat="dd/MM/yyyy" />
+        </MudItem>
+
+        <MudItem xs="6" sm="4">
+            <MudNumericField T="int" Label="Heures" @bind-Value="_hours"
+                             Variant="Variant.Outlined" Min="0" Max="23" />
+        </MudItem>
+
+        <MudItem xs="6" sm="4">
+            <MudNumericField T="int" Label="Minutes" @bind-Value="_minutes"
+                             Variant="Variant.Outlined" Min="0" Max="59" Step="15" />
+        </MudItem>
+
+        <MudItem xs="12">
+            <MudTextField @bind-Value="_note" Label="Note" Variant="Variant.Outlined"
+                          Lines="2" />
+        </MudItem>
+
+        <MudItem xs="12">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SubmitAsync"
+                       Disabled="@(!CanSubmit || _submitting)">
+                @if (_submitting) { <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" /> }
+                Enregistrer
+            </MudButton>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    private bool _configured;
+    private bool _loading = true;
+    private bool _submitting;
+    private List<DolibarrProject> _projects = [];
+    private List<DolibarrTask> _tasks = [];
+    private DolibarrProject? _selectedProject;
+    private DolibarrTask? _selectedTask;
+    private DateTime? _date = DateTime.Today;
+    private int _hours;
+    private int _minutes;
+    private string _note = string.Empty;
+
+    private bool CanSubmit => _selectedTask != null && _date.HasValue && (_hours > 0 || _minutes > 0);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _configured = await ConfigService.IsConfiguredAsync();
+        if (!_configured)
+        {
+            _loading = false;
+            return;
+        }
+
+        try
+        {
+            _projects = await ApiService.GetProjectsAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erreur de chargement: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task OnProjectChanged(DolibarrProject? project)
+    {
+        _selectedProject = project;
+        _selectedTask = null;
+        _tasks = [];
+
+        if (project == null) return;
+
+        try
+        {
+            _tasks = await ApiService.GetTasksAsync(project.Id);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erreur: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (!CanSubmit) return;
+
+        _submitting = true;
+        try
+        {
+            var timeSpent = new DolibarrTimeSpent
+            {
+                TaskId = _selectedTask!.Id,
+                Date = _date!.Value.ToString("yyyy-MM-dd HH:mm:ss"),
+                DurationSeconds = (_hours * 3600) + (_minutes * 60),
+                Note = _note
+            };
+
+            await ApiService.AddTimeSpentAsync(timeSpent);
+            Snackbar.Add("Temps enregistre!", Severity.Success);
+
+            _hours = 0;
+            _minutes = 0;
+            _note = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erreur: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _submitting = false;
+        }
+    }
+}
